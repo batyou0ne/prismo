@@ -46,6 +46,7 @@ struct EngineTests {
     @Test func harmonyClearChargesMeterAndTriples() throws {
         var board = Board()
         board.fillRow(0, color: .mint, except: [6, 7])
+        board[5, 3] = .coral   // keeps the board from emptying (no perfect bonus)
         var engine = GameEngine(state: makeState(board: board, tray: [piece("Bar2", .mint), piece("Dot")]))
         let outcome = try engine.place(from: .tray(0), at: GridPoint(row: 0, col: 6))
         #expect(outcome.harmonyLines == [.row(0)])
@@ -58,6 +59,7 @@ struct EngineTests {
     @Test func mixedLineIsNotHarmony() throws {
         var board = Board()
         board.fillRow(0, color: .mint, except: [6, 7])
+        board[5, 3] = .coral
         var engine = GameEngine(state: makeState(board: board, tray: [piece("Bar2", .coral), piece("Dot")]))
         let outcome = try engine.place(from: .tray(0), at: GridPoint(row: 0, col: 6))
         #expect(outcome.harmonyLines.isEmpty)

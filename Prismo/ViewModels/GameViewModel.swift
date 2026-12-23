@@ -9,11 +9,14 @@ final class GameViewModel {
     enum Mode: Equatable {
         case endless
         case daily(DailyPuzzle)
+        /// One floor of the Broken Prism Tower. The run is saved by `TowerSession`.
+        case tower
 
         var saveSlot: String {
             switch self {
             case .endless: "endless"
             case .daily(let p): "daily-\(p.id)"
+            case .tower: "tower-floor"
             }
         }
     }
@@ -64,6 +67,11 @@ final class GameViewModel {
     var shakeBoard = 0
     var newBestBanner = false
 
+    /// Tower floors: the session that owns the run, told about every move.
+    @ObservationIgnored weak var towerHost: TowerSession?
+    /// Tower floors: the floor has ended and its result is being shown.
+    private(set) var floorFinished = false
+
     // MARK: Services
 
     private let haptics: HapticsService
@@ -76,15 +84,20 @@ final class GameViewModel {
          haptics: HapticsService,
          sound: SoundService,
          persistence: PersistenceService,
-         settings: SettingsStore) {
+         settings: SettingsStore,
+         initialState: GameState? = nil) {
         self.mode = mode
         self.haptics = haptics
         self.sound = sound
         self.persistence = persistence
         self.settings = settings
-        self.engine = Self.freshEngine(mode: mode, persistence: persistence)
-        if resume, let saved = persistence.loadRun(slot: mode.saveSlot), !saved.isGameOver {
-            engine = GameEngine(state: saved)
+        if let initialState {
+            self.engine = GameEngine(state: initialState)
+        } else {
+            self.engine = Self.freshEngine(mode: mode, persistence: persistence)
+            if resume, let saved = persistence.loadRun(slot: mode.saveSlot), !saved.isGameOver {
+                engine = GameEngine(state: saved)
+            }
         }
         if case .daily(let p) = mode, state.score >= p.targetScore { reachedDailyTarget = true }
         syncServiceSettings()
@@ -96,8 +109,16 @@ final class GameViewModel {
             return GameEngine(seed: UInt64.random(in: 1...UInt64.max), bestScore: persistence.bestScore)
         case .daily(let puzzle):
             return GameEngine(state: puzzle.makeState(bestScore: persistence.dailyBest(for: puzzle.id)))
+        case .tower:
+            // Tower floors always arrive with `initialState`; this is only a safe default.
+            return GameEngine(seed: UInt64.random(in: 1...UInt64.max))
         }
     }
+
+    var isTower: Bool { mode == .tower }
+
+    /// Rules of the tower floor being played, or nil outside the tower.
+    var floorRules: FloorRules? { state.tower }
 
     var cellSize: CGFloat {
         boardFrame.width > 0 ? boardFrame.width / CGFloat(state.board.size) : 0
@@ -119,6 +140,7 @@ final class GameViewModel {
 
     func canDrag(_ source: PieceSource) -> Bool {
         interaction == .idle && !isPaused && !state.isGameOver && !state.isChoosingPower
+            && !floorFinished && state.tower?.isOver != true
             && state.piece(at: source) != nil && (drag == nil || drag?.isReturning == true)
     }
 
@@ -139,7 +161,8 @@ final class GameViewModel {
         d.center = floatingCenter(for: d.piece.shape, finger: finger)
 
         let previousOrigin = d.origin
-        d.overKeep = source != .keep && state.keep == nil && keepFrame.insetBy(dx: -8, dy: -8).contains(finger)
+        d.overKeep = source != .keep && state.keep == nil && state.tower?.keepLocked != true
+            && keepFrame.insetBy(dx: -8, dy: -8).contains(finger)
         d.origin = d.overKeep ? nil : snapOrigin(for: d.piece.shape, center: d.center)
         d.lines = d.origin.map { engine.previewLines(from: source, at: $0) } ?? []
         drag = d
@@ -296,9 +319,64 @@ final class GameViewModel {
             recordDailyWin(p)
         }
 
+        if isTower {
+            spawnTowerPopups(outcome)
+            save()
+            if outcome.floorStatus == .cleared {
+                endTowerFloor(cleared: true)
+            } else if outcome.floorStatus == .failed || outcome.gameOver {
+                endTowerFloor(cleared: false)
+            }
+            return
+        }
+
         recordBest()
         save()
         if outcome.gameOver { finishGame() }
+    }
+
+    // MARK: Tower floors
+
+    private func spawnTowerPopups(_ outcome: MoveOutcome) {
+        var list: [ScorePopup] = []
+        let center = CGPoint(x: boardFrame.midX, y: boardFrame.midY)
+        if outcome.rescued {
+            list.append(ScorePopup(text: "GLASS SHIELD", position: center, style: .harmony, delay: 0.1))
+            haptics.power()
+            sound.play(.power)
+        }
+        if outcome.extraPieces > 0 {
+            list.append(ScorePopup(text: "+\(outcome.extraPieces) PIECE", position: CGPoint(x: center.x, y: boardFrame.maxY - 30),
+                                   style: .best, delay: 0.25))
+        }
+        guard !list.isEmpty else { return }
+        popups.append(contentsOf: list)
+        let ids = Set(list.map(\.id))
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.3))
+            self.popups.removeAll { ids.contains($0.id) }
+        }
+    }
+
+    /// Plays the floor's ending, then hands the final state to the tower session.
+    private func endTowerFloor(cleared: Bool) {
+        guard !floorFinished else { return }
+        floorFinished = true
+        interaction = .idle
+        let final = state
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(cleared ? 450 : 650))
+            if cleared {
+                self.haptics.power()
+                self.sound.play(.newBest)
+            } else {
+                self.haptics.gameOver()
+                self.sound.play(.gameOver)
+            }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
+                self.towerHost?.floorEnded(final)
+            }
+        }
     }
 
     private func spawnClearEffects(_ outcome: MoveOutcome) {
@@ -377,7 +455,7 @@ final class GameViewModel {
 
     /// Tapping the held power button.
     func activatePower() {
-        guard let power = state.heldPower, !isPaused else { return }
+        guard let power = state.heldPower, !isPaused, !floorFinished else { return }
         switch power {
         case .turn:
             interaction = interaction == .turnSelecting ? .idle : .turnSelecting
@@ -472,6 +550,12 @@ final class GameViewModel {
     }
 
     func restart() {
+        if isTower {
+            // In the tower, "restart" gives up the climb; the session shows the summary.
+            isPaused = false
+            towerHost?.abandon()
+            return
+        }
         persistence.deleteRun(slot: mode.saveSlot)
         engine = Self.freshEngine(mode: mode, persistence: persistence)
         drag = nil
@@ -484,6 +568,10 @@ final class GameViewModel {
     }
 
     private func finishGame() {
+        if isTower {
+            endTowerFloor(cleared: false)
+            return
+        }
         recordBest()
         persistence.deleteRun(slot: mode.saveSlot)
         Task { @MainActor in
@@ -498,6 +586,8 @@ final class GameViewModel {
 
     private func recordBest() {
         switch mode {
+        case .tower:
+            break   // TowerSession keeps the tower's records.
         case .endless:
             if state.score > persistence.bestScore { persistence.bestScore = state.score }
         case .daily(let p):
@@ -520,6 +610,10 @@ final class GameViewModel {
     }
 
     func save() {
+        if isTower {
+            towerHost?.floorUpdated(state)
+            return
+        }
         guard !state.isGameOver else { return }
         persistence.saveRun(state, slot: mode.saveSlot)
     }

@@ -18,6 +18,11 @@ struct RootView: View {
                     GameScreen(model: game)
                         .transition(.opacity)
                 }
+            case .tower:
+                if let tower = app.tower {
+                    TowerScreen(session: tower)
+                        .transition(.opacity)
+                }
             }
         }
         .sheet(isPresented: $app.showSettings, onDismiss: app.settingsChanged) {

@@ -20,6 +20,8 @@ struct HowToPlayView: View {
                          text: "Drag a piece onto Keep to save it for later.")
                     rule(icon: "calendar", title: "Daily Prism",
                          text: "Everyone gets the same board and pieces each day. Reach the target score to grow your daily streak.")
+                    rule(icon: "building.columns.fill", title: TowerText.title,
+                         text: "Climb 12 floors. Each floor is a fresh board with a score target and a piece limit. Between floors, take one of three lenses that bend the rules for the rest of the climb. Every fourth floor a Warden breaks a rule. Fall, and the tower remembers: each climb unlocks new lenses.")
                 }
                 .padding(24)
             }

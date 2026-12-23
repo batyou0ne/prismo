@@ -57,4 +57,34 @@ final class PersistenceService {
     func deleteRun(slot: String) {
         try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(slot).json"))
     }
+
+    // MARK: Broken Prism Tower
+
+    private var towerRunURL: URL { folder.appendingPathComponent("tower-run.json") }
+
+    func saveTowerRun(_ run: TowerRun) {
+        guard let data = try? JSONEncoder().encode(run) else { return }
+        try? data.write(to: towerRunURL, options: .atomic)
+    }
+
+    func loadTowerRun() -> TowerRun? {
+        guard let data = try? Data(contentsOf: towerRunURL) else { return nil }
+        return try? JSONDecoder().decode(TowerRun.self, from: data)
+    }
+
+    func deleteTowerRun() {
+        try? FileManager.default.removeItem(at: towerRunURL)
+    }
+
+    /// Unlocked lenses, journal pages and records, kept between runs.
+    var towerProgress: TowerProgress {
+        get {
+            guard let data = defaults.data(forKey: "tower.progress"),
+                  let progress = try? JSONDecoder().decode(TowerProgress.self, from: data) else { return TowerProgress() }
+            return progress
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) { defaults.set(data, forKey: "tower.progress") }
+        }
+    }
 }

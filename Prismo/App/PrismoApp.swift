@@ -13,7 +13,7 @@ struct PrismoApp: App {
                 .statusBarHidden(false)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { app.game?.save() }
+            if phase != .active { app.saveCurrent() }
         }
     }
 }

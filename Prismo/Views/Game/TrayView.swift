@@ -92,12 +92,13 @@ struct KeepSlot: View {
                 .stroke(highlighted ? Palette.accent : .white.opacity(0.22),
                         style: StrokeStyle(lineWidth: highlighted ? 2 : 1, dash: [6, 4]))
             if model.state.keep == nil {
+                let sealed = model.state.tower?.keepLocked == true
                 VStack(spacing: 4) {
-                    Image(systemName: "tray.and.arrow.down")
+                    Image(systemName: sealed ? "lock.fill" : "tray.and.arrow.down")
                         .font(.system(size: 18, weight: .semibold))
-                    Text("KEEP").font(Typography.caption)
+                    Text(sealed ? "SEALED" : "KEEP").font(Typography.caption)
                 }
-                .foregroundStyle(Palette.textSecondary)
+                .foregroundStyle(Palette.textSecondary.opacity(sealed ? 0.5 : 1))
             } else {
                 PieceSlot(model: model, source: .keep)
                     .padding(6)

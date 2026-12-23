@@ -42,14 +42,17 @@ public struct ScoreBreakdown: Codable, Sendable, Equatable {
     public var multiLineMultiplier = 1.0
     public var streakMultiplier = 1.0
     public var perfectBonus = 0
+    /// Tower lenses: flat points and a multiplier on the clear points.
+    public var lensBonus = 0
+    public var lensMultiplier = 1.0
 
     public init() {}
 
     public var clearTotal: Int {
-        Int((Double(clearBase + harmonyBonus) * multiLineMultiplier * streakMultiplier).rounded())
+        Int((Double(clearBase + harmonyBonus) * multiLineMultiplier * streakMultiplier * lensMultiplier).rounded())
     }
 
-    public var total: Int { placement + clearTotal + perfectBonus }
+    public var total: Int { placement + clearTotal + perfectBonus + lensBonus }
 }
 
 extension ScoringRules {

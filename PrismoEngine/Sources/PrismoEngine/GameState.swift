@@ -34,6 +34,8 @@ public struct GameState: Codable, Sendable, Equatable {
     public var moves: Int = 0
     public var generator: PieceGenerator
     public var rules: ScoringRules
+    /// Set only on a Broken Prism Tower floor. Optional, so older saves still load.
+    public var tower: FloorRules?
 
     public init(seed: UInt64, bestScore: Int = 0, rules: ScoringRules = ScoringRules(), boardSize: Int = Board.defaultSize) {
         self.board = Board(size: boardSize)

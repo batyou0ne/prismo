@@ -66,6 +66,16 @@ struct HomeScreen: View {
                     }
                 }
                 .buttonStyle(GlassButtonStyle())
+
+                Button { app.startTower(resume: app.hasSavedTowerRun) } label: {
+                    VStack(spacing: 2) {
+                        Text(app.hasSavedTowerRun ? "Continue climb" : TowerText.title)
+                        Text(towerSubtitle())
+                            .font(Typography.caption)
+                            .foregroundStyle(Palette.textSecondary)
+                    }
+                }
+                .buttonStyle(GlassButtonStyle())
             }
             .padding(.bottom, 32)
         }
@@ -74,6 +84,18 @@ struct HomeScreen: View {
                 .presentationDetents([.large])
                 .presentationBackground(.ultraThinMaterial)
         }
+    }
+
+    private func towerSubtitle() -> String {
+        if let run = app.persistence.loadTowerRun(), !run.isOver {
+            return "\(TowerText.title) · floor \(run.floor.number) of \(TowerPlan.floors.count)"
+        }
+        let progress = app.persistence.towerProgress
+        if progress.runs == 0 { return "12 floors, 3 Wardens, a new climb every run" }
+        var parts = ["Best floor \(progress.bestFloor)/\(TowerPlan.floors.count)"]
+        parts.append("\(progress.unlockedLenses.count) lenses")
+        if progress.journalPages > 0 { parts.append("\(progress.journalPages) journal pages") }
+        return parts.joined(separator: " · ")
     }
 
     private func dailySubtitle(target: Int, best: Int) -> String {

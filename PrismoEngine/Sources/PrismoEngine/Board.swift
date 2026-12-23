@@ -90,25 +90,33 @@ public struct Board: Equatable, Codable, Sendable {
     }
 
     /// A complete line whose cells all share one color.
-    public func isHarmony(_ line: Line) -> Bool {
-        let colors = line.cells(size: size).map { self[$0] }
-        guard let first = colors.first, let color = first else { return false }
-        return colors.allSatisfy { $0 == color }
+    /// - Parameters:
+    ///   - tolerance: how many gems may differ from the main color (Mirror lens).
+    ///   - banned: a main color that never counts as Harmony (Heavy Violet warden).
+    public func isHarmony(_ line: Line, tolerance: Int = 0, excluding banned: PieceColor? = nil) -> Bool {
+        let colors = line.cells(size: size).compactMap { self[$0] }
+        guard colors.count == size else { return false }
+        var counts: [PieceColor: Int] = [:]
+        for color in colors { counts[color, default: 0] += 1 }
+        guard let main = counts.max(by: { $0.value < $1.value }) else { return false }
+        if let banned, main.key == banned { return false }
+        return main.value >= size - max(0, tolerance)
     }
 
-    public func completedLines() -> [Line] {
+    /// Complete lines that clear under `rule`.
+    public func completedLines(rule: LineRule = .all) -> [Line] {
         let rows = (0..<size).map(Line.row).filter(isComplete)
         let cols = (0..<size).map(Line.column).filter(isComplete)
-        return rows + cols
+        return (rows + cols).filter(rule.allows)
     }
 
     /// The lines that placing `shape` at `origin` would complete.
     /// Used by the view model to glow lines before the drop.
-    public func linesCompleted(byPlacing shape: PieceShape, at origin: GridPoint) -> [Line] {
+    public func linesCompleted(byPlacing shape: PieceShape, at origin: GridPoint, rule: LineRule = .all) -> [Line] {
         guard canPlace(shape, at: origin) else { return [] }
         var copy = self
         for cell in shape.cells { copy[cell + origin] = .coral }
-        return copy.completedLines()
+        return copy.completedLines(rule: rule)
     }
 
     /// Empties the given lines. Cells where a row and column cross are cleared once.

@@ -6,13 +6,17 @@ struct ScoreHeader: View {
     var body: some View {
         VStack(spacing: 2) {
             HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "diamond.fill")
-                        .foregroundStyle(Palette.accent)
-                    Text("\(model.state.bestScore)")
-                        .font(Typography.headline)
-                        .foregroundStyle(Palette.accent)
-                        .contentTransition(.numericText(value: Double(model.state.bestScore)))
+                if let floor = model.floorRules {
+                    FloorGoalView(floor: floor, score: model.state.score)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "diamond.fill")
+                            .foregroundStyle(Palette.accent)
+                        Text("\(model.state.bestScore)")
+                            .font(Typography.headline)
+                            .foregroundStyle(Palette.accent)
+                            .contentTransition(.numericText(value: Double(model.state.bestScore)))
+                    }
                 }
                 Spacer()
                 if let target = model.dailyTarget {
@@ -50,5 +54,27 @@ struct ScoreHeader: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.7), value: model.newBestBanner)
             .animation(.easeOut(duration: 0.2), value: model.state.streak)
         }
+    }
+}
+
+/// Tower floors: the score target and the pieces left, in place of the best score.
+struct FloorGoalView: View {
+    let floor: FloorRules
+    let score: Int
+
+    var body: some View {
+        let reached = score >= floor.targetScore
+        let low = floor.piecesLeft <= 3 && !reached
+        HStack(spacing: 12) {
+            Label("\(floor.targetScore)", systemImage: reached ? "checkmark.seal.fill" : "flag.fill")
+                .foregroundStyle(reached ? Color(hex: 0x3DDC97) : Palette.accent)
+            Label("\(floor.piecesLeft)", systemImage: "square.stack.3d.up.fill")
+                .foregroundStyle(low ? Palette.danger : Palette.textPrimary)
+                .contentTransition(.numericText(value: Double(floor.piecesLeft)))
+                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: floor.piecesLeft)
+        }
+        .font(Typography.headline)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Target \(floor.targetScore), \(floor.piecesLeft) pieces left")
     }
 }

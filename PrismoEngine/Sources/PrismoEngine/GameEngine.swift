@@ -15,6 +15,18 @@ public struct MoveOutcome: Sendable, Equatable {
     public var trayRefilled = false
     public var gameOver = false
     public var newBest = false
+
+    // Tower floors
+    /// Set on a tower floor: where the floor stands after this placement.
+    public var floorStatus: FloorStatus?
+    /// Pieces added to the floor's limit by this placement (Prism Heart lens).
+    public var extraPieces = 0
+    /// A dead tray was replaced by Glass Shield instead of ending the floor.
+    public var rescued = false
+    /// Tray pieces turned after this placement (Reverse Tide warden).
+    public var trayTurned = false
+
+    public var floorEnded: Bool { floorStatus == .cleared || floorStatus == .failed }
 }
 
 public enum MoveError: Error, Equatable, Sendable {
@@ -25,6 +37,8 @@ public enum MoveError: Error, Equatable, Sendable {
     case keepOccupied
     case noPowerHeld
     case wrongPower
+    case floorOver
+    case keepLocked
 }
 
 /// The rules of Prismo, applied to a `GameState`.
@@ -50,7 +64,8 @@ public struct GameEngine: Sendable {
     /// Lines that would clear if the piece were dropped here (for the glow preview).
     public func previewLines(from source: PieceSource, at origin: GridPoint) -> [Line] {
         guard let piece = state.piece(at: source) else { return [] }
-        return state.board.linesCompleted(byPlacing: piece.shape, at: origin)
+        return state.board.linesCompleted(byPlacing: piece.shape, at: origin,
+                                          rule: state.tower?.lineRule ?? .all)
     }
 
     // MARK: Placing
@@ -59,8 +74,10 @@ public struct GameEngine: Sendable {
     public mutating func place(from source: PieceSource, at origin: GridPoint) throws(MoveError) -> MoveOutcome {
         guard !state.isGameOver else { throw .gameOver }
         guard !state.isChoosingPower else { throw .choosingPower }
+        guard state.tower?.isOver != true else { throw .floorOver }
         guard let piece = state.piece(at: source) else { throw .noPiece }
         guard state.board.canPlace(piece.shape, at: origin) else { throw .doesNotFit }
+        let floor = state.tower
 
         var outcome = MoveOutcome()
         outcome.placedCells = state.board.place(piece, at: origin)
@@ -68,9 +85,12 @@ public struct GameEngine: Sendable {
         state.moves += 1
 
         // Lines
-        let lines = state.board.completedLines()
+        let lines = state.board.completedLines(rule: floor?.lineRule ?? .all)
         let boardBeforeClear = state.board
-        let harmony = lines.filter { boardBeforeClear.isHarmony($0) }
+        let harmony = lines.filter {
+            boardBeforeClear.isHarmony($0, tolerance: floor?.harmonyTolerance ?? 0,
+                                       excluding: floor?.noHarmonyColor)
+        }
         for line in lines {
             for p in line.cells(size: state.board.size) {
                 outcome.clearedColors[p] = state.board[p]
@@ -104,6 +124,20 @@ public struct GameEngine: Sendable {
             boardEmptied: outcome.perfectBoard,
             boardSize: state.board.size
         )
+        if let floor {
+            let size = boardBeforeClear.size
+            let amberLines = lines.filter { line in
+                line.cells(size: size).contains { boardBeforeClear[$0] == .amber }
+            }.count
+            let rainbowLines = lines.filter { line in
+                Set(line.cells(size: size).compactMap { boardBeforeClear[$0] }).count == PieceColor.allCases.count
+            }.count
+            outcome.score.lensBonus = floor.lensBonus(placedCells: outcome.placedCells.count,
+                                                      lines: lines.count,
+                                                      amberLines: amberLines,
+                                                      rainbowLines: rainbowLines)
+            outcome.score.lensMultiplier = floor.lensMultiplier(lines: lines.count)
+        }
         let previousScore = state.score
         state.score += outcome.score.total
         if state.score > state.bestScore {
@@ -117,13 +151,39 @@ public struct GameEngine: Sendable {
             + max(0, lines.count - 1) * state.rules.meterPerExtraLine
         outcome.meterFilled = addCharge(charge)
 
+        // Tower floor: count the piece, then check the goal.
+        if var floor = state.tower {
+            floor.piecesUsed += 1
+            outcome.extraPieces = harmony.count * floor.piecesPerHarmony
+            floor.pieceLimit += outcome.extraPieces
+            if state.score >= floor.targetScore {
+                floor.status = .cleared
+            } else if floor.piecesUsed >= floor.pieceLimit {
+                floor.status = .failed
+            }
+            state.tower = floor
+            outcome.floorStatus = floor.status
+            if floor.isOver {
+                // The floor is done: no power to pick and nothing more to deal.
+                state.isChoosingPower = false
+                outcome.meterFilled = false
+                return outcome
+            }
+            if floor.turnTrayAfterPlacement, state.tray.contains(where: { $0 != nil }) {
+                state.tray = state.tray.map { $0?.rotatedClockwise() }
+                outcome.trayTurned = true
+            }
+        }
+
         // Tray
         if state.tray.allSatisfy({ $0 == nil }) {
             refillTray()
             outcome.trayRefilled = true
         }
 
+        let rescuesBefore = state.tower?.rescuesLeft ?? 0
         outcome.gameOver = checkGameOver()
+        outcome.rescued = (state.tower?.rescuesLeft ?? 0) < rescuesBefore
         return outcome
     }
 
@@ -132,6 +192,8 @@ public struct GameEngine: Sendable {
     /// Moves a tray piece into the empty Keep slot.
     public mutating func keep(trayIndex: Int) throws(MoveError) {
         guard !state.isGameOver else { throw .gameOver }
+        guard state.tower?.isOver != true else { throw .floorOver }
+        guard state.tower?.keepLocked != true else { throw .keepLocked }
         guard state.keep == nil else { throw .keepOccupied }
         guard let piece = state.piece(at: .tray(trayIndex)) else { throw .noPiece }
         state.keep = piece
@@ -194,7 +256,7 @@ public struct GameEngine: Sendable {
 
     private mutating func refillTray() {
         state.tray = state.generator
-            .makeTray(for: state.board, score: state.score)
+            .makeTray(for: state.board, score: state.score, options: state.tower?.dealOptions ?? DealOptions())
             .map { Optional($0) }
     }
 
@@ -211,9 +273,22 @@ public struct GameEngine: Sendable {
     }
 
     /// Game over when no piece fits and no held power could open a move.
+    /// On a tower floor, Glass Shield deals a fresh tray once instead.
     @discardableResult
     private mutating func checkGameOver() -> Bool {
-        if state.isChoosingPower { state.isGameOver = false; return false }
+        if state.tower?.isOver == true { state.isGameOver = false; return false }
+        if isStuck(), var floor = state.tower, floor.rescuesLeft > 0 {
+            floor.rescuesLeft -= 1
+            state.tower = floor
+            refillTray()
+        }
+        state.isGameOver = isStuck()
+        return state.isGameOver
+    }
+
+    /// No piece fits and no held power could open a move.
+    private func isStuck() -> Bool {
+        if state.isChoosingPower { return false }
         let pieces = state.tray.compactMap { $0 } + [state.keep].compactMap { $0 }
         let board = state.board
 
@@ -229,7 +304,6 @@ public struct GameEngine: Sendable {
                 }
             }
         }
-        state.isGameOver = !anyFits && !rescued
-        return state.isGameOver
+        return !anyFits && !rescued
     }
 }

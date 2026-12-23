@@ -36,19 +36,35 @@ public struct PieceGenerator: Codable, Sendable, Equatable {
         PieceColor.allCases.randomElement(using: &rng)!
     }
 
-    /// A new tray for this board.
-    public mutating func makeTray(for board: Board, score: Int) -> [Piece] {
+    /// A new tray for this board. `options` adds tower rules (Sand Grain, Heavy Violet).
+    public mutating func makeTray(for board: Board, score: Int, options: DealOptions = DealOptions()) -> [Piece] {
         var tray: [Piece] = []
         for _ in 0..<maxAttempts {
             tray = (0..<traySize).map { _ in Piece(shape: randomShape(score: score), color: randomColor()) }
+            apply(options, to: &tray, score: score)
             if tray.contains(where: { board.fitsAnywhere($0.shape) }) { return tray }
         }
-        // Fallback: swap the first piece for a random shape that does fit.
+        // Fallback: swap one piece for a random shape that does fit.
+        // With a heavy piece in slot 0, the last slot is swapped instead.
         let fitting = PieceCatalog.entries.filter { board.fitsAnywhere($0.shape) }
-        if !fitting.isEmpty {
-            tray[0] = Piece(shape: randomShape(score: score, from: fitting), color: randomColor())
+        if !fitting.isEmpty, !tray.isEmpty {
+            let slot = options.heavyColor == nil ? 0 : tray.count - 1
+            tray[slot] = Piece(shape: randomShape(score: score, from: fitting), color: randomColor())
         }
         return tray
+    }
+
+    private static let largeEntries = PieceCatalog.entries.filter(\.isLarge)
+
+    private mutating func apply(_ options: DealOptions, to tray: inout [Piece], score: Int) {
+        guard !tray.isEmpty else { return }
+        if let heavy = options.heavyColor {
+            tray[0] = Piece(shape: randomShape(score: score, from: Self.largeEntries), color: heavy)
+        }
+        if options.dotEachTray, tray.count > 1 || options.heavyColor == nil,
+           let dot = PieceCatalog.shape(named: "Dot") {
+            tray[tray.count - 1] = Piece(shape: dot, color: randomColor())
+        }
     }
 
     /// A single fresh piece (used by Recast and tests).
