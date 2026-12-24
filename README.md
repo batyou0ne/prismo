@@ -2,6 +2,8 @@
 
 An original block puzzle for iOS. Swift 6 + SwiftUI, Apple frameworks only, no external dependencies.
 
+> **Android and iOS version:** the [mobile](mobile/) folder holds the Expo + React Native port that runs on both. The rest of this page is about the original Swift app.
+
 ## Open and run
 
 1. Open `Prismo.xcodeproj` in Xcode 16 or later.
